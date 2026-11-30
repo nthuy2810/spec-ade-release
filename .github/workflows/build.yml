@@ -71,18 +71,24 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The desktop app with the server built below inside it: one file.
   desktop:
     name: Desktop (${{ matrix.platform }})
+    needs: server
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: windows
             runner: windows-latest
+            bin: spec-ade.exe
           - platform: macos
             runner: macos-latest
+            bin: spec-ade
+          # The oldest supported runner: the app then runs on older glibc.
           - platform: linux
-            runner: ubuntu-latest
+            runner: ubuntu-22.04
+            bin: spec-ade
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -110,7 +116,15 @@ jobs:
           workspaces: spec-ade-gpui
           key: gpui-desktop-${{ matrix.platform }}
 
+      - name: Server to embed
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: spec-ade-server-${{ matrix.platform }}
+          path: server-bin
+
       - name: Build
+        env:
+          SPEC_ADE_SERVER_BIN: ${{ github.workspace }}/server-bin/${{ matrix.bin }}
         run: bash scripts/build-gpui-desktop.sh
 
       - name: Upload
@@ -214,22 +228,17 @@ jobs:
       - name: Package
         run: |
           mkdir out
-          # The desktop app with its server beside it: open it and use it.
-          for platform in windows macos linux; do
-            app="spec-ade-$platform"
-            mkdir "$app"
-            cp artifacts/spec-ade-gpui-desktop-$platform/* artifacts/spec-ade-server-$platform/* "$app/"
-            # Artifacts drop the executable bit.
-            [[ $platform == windows ]] || chmod +x "$app"/*
-            zip -qr "out/$app.zip" "$app"
-          done
-          # The server alone (a headless box; the browser opens / or /gpui/).
-          for platform in windows macos linux; do
-            dir="artifacts/spec-ade-server-$platform"
-            [[ $platform == windows ]] || chmod +x "$dir"/*
-            (cd "$dir" && zip -qr "../../out/spec-ade-server-$platform.zip" .)
-          done
-          (cd artifacts/spec-ade-gpui-web && zip -qr ../../out/spec-ade-gpui-web.zip .)
+          # The desktop app (server inside): download, open, use.
+          cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-gpui.exe out/spec-ade-windows-x64.exe
+          cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-gpui out/spec-ade-macos-arm64
+          cp artifacts/spec-ade-gpui-desktop-linux/spec-ade-gpui out/spec-ade-linux-x64
+          # The server alone, for a box without a screen (open / or /gpui/).
+          cp artifacts/spec-ade-server-windows/spec-ade.exe out/spec-ade-server-windows-x64.exe
+          cp artifacts/spec-ade-server-macos/spec-ade out/spec-ade-server-macos-arm64
+          cp artifacts/spec-ade-server-linux/spec-ade out/spec-ade-server-linux-x64
+          # Artifacts drop the executable bit; release assets keep it no
+          # better, so the notes tell macOS/Linux users to chmod +x.
+          chmod +x out/*
           ls -l out
 
       - name: Publish
@@ -239,8 +248,8 @@ jobs:
           # A tag with a suffix (v0.0.45-prerelease, v1.0.0-rc.1) is a pre-release.
           flags=()
           [[ "$RELEASE_TAG" == *-* ]] && flags+=(--prerelease)
-          gh release create "$RELEASE_TAG" out/*.zip \
+          gh release create "$RELEASE_TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "Spec ADE builds of $SOURCE_REF. Desktop: unzip spec-ade-<os> and open spec-ade-gpui; it starts the server beside it. Server only: run spec-ade from spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
+            --notes "Spec ADE builds of $SOURCE_REF. Desktop: download spec-ade-<os> and open it (macOS/Linux: chmod +x first). It carries its own server. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
             "${flags[@]}"
