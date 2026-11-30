@@ -214,10 +214,22 @@ jobs:
       - name: Package
         run: |
           mkdir out
-          for dir in artifacts/*/; do
-            name="$(basename "$dir")"
-            (cd "$dir" && zip -qr "../../out/$name.zip" .)
+          # The desktop app with its server beside it: open it and use it.
+          for platform in windows macos linux; do
+            app="spec-ade-$platform"
+            mkdir "$app"
+            cp artifacts/spec-ade-gpui-desktop-$platform/* artifacts/spec-ade-server-$platform/* "$app/"
+            # Artifacts drop the executable bit.
+            [[ $platform == windows ]] || chmod +x "$app"/*
+            zip -qr "out/$app.zip" "$app"
           done
+          # The server alone (a headless box; the browser opens / or /gpui/).
+          for platform in windows macos linux; do
+            dir="artifacts/spec-ade-server-$platform"
+            [[ $platform == windows ]] || chmod +x "$dir"/*
+            (cd "$dir" && zip -qr "../../out/spec-ade-server-$platform.zip" .)
+          done
+          (cd artifacts/spec-ade-gpui-web && zip -qr ../../out/spec-ade-gpui-web.zip .)
           ls -l out
 
       - name: Publish
@@ -230,5 +242,5 @@ jobs:
           gh release create "$RELEASE_TAG" out/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "Spec ADE builds of $SOURCE_REF. Run the server (spec-ade-server-*), open http://localhost:3100 (or /gpui/), or point the desktop app (spec-ade-gpui-desktop-*) at it." \
+            --notes "Spec ADE builds of $SOURCE_REF. Desktop: unzip spec-ade-<os> and open spec-ade-gpui; it starts the server beside it. Server only: run spec-ade from spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
             "${flags[@]}"
