@@ -287,8 +287,19 @@ jobs:
           # A tag with a suffix (v0.0.45-prerelease, v1.0.0-rc.1) is a pre-release.
           flags=()
           [[ "$RELEASE_TAG" == *-* ]] && flags+=(--prerelease)
+          notes="Spec ADE builds of $SOURCE_REF. Desktop (carries its own server): Windows, run spec-ade-windows-x64.exe; macOS, open spec-ade-macos-arm64.dmg and drag Spec ADE to Applications (first open: right-click > Open, or System Settings > Privacy & Security > Open Anyway); Linux, chmod +x spec-ade-linux-x64 and run it. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)."
+          # Run again for a tag: replace that release's files and notes, and
+          # drop the files this build no longer makes.
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
+            for asset in $(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+              [[ -f "out/$asset" ]] || gh release delete-asset "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
+            done
+            exit 0
+          fi
           gh release create "$RELEASE_TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "Spec ADE builds of $SOURCE_REF. Desktop (carries its own server): Windows, run spec-ade-windows-x64.exe; macOS, open spec-ade-macos-arm64.dmg and drag Spec ADE to Applications (first open: right-click > Open, or System Settings > Privacy & Security > Open Anyway); Linux, chmod +x spec-ade-linux-x64 and run it. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
+            --notes "$notes" \
             "${flags[@]}"
