@@ -102,6 +102,13 @@ jobs:
           ssh-key: ${{ secrets.SPEC_ADE_DEPLOY_KEY }}
           persist-credentials: false
 
+      # This repository's packaging script and certificate (Windows only).
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        if: matrix.platform == 'windows'
+        with:
+          path: release-repo
+          persist-credentials: false
+
       - name: Linux packages
         if: matrix.platform == 'linux'
         run: |
@@ -126,6 +133,29 @@ jobs:
         env:
           SPEC_ADE_SERVER_BIN: ${{ github.workspace }}/server-bin/${{ matrix.bin }}
         run: bash scripts/build-gpui-desktop.sh
+
+      # Windows: an installed app (MSIX), signed with the self-signed
+      # certificate in the secrets; spec-ade.cer in this repository is its
+      # public half, trusted once per machine.
+      - name: Package (Windows MSIX)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        env:
+          MSIX_CERT_PFX: ${{ secrets.MSIX_CERT_PFX }}
+          MSIX_CERT_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'spec-ade.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:MSIX_CERT_PFX))
+          try {
+            & "$env:GITHUB_WORKSPACE/release-repo/scripts/pack-msix.ps1" `
+              -App dist/gpui-desktop/spec-ade-gpui.exe -Server server-bin/spec-ade.exe `
+              -Icons src-tauri/icons -Version "$(if ($env:RELEASE_TAG) { $env:RELEASE_TAG } else { '0.0.0' })" `
+              -Out dist/gpui-desktop/spec-ade-windows-x64.msix `
+              -Pfx $pfx -Password $env:MSIX_CERT_PASSWORD
+          } finally {
+            Remove-Item -Force $pfx
+          }
+          Copy-Item release-repo/spec-ade.cer dist/gpui-desktop/spec-ade.cer
 
       # A bare executable opens in TextEdit on macOS: ship Spec ADE.app in a
       # disk image (drag to Applications). Ad-hoc signed, so Apple silicon
@@ -267,8 +297,11 @@ jobs:
       - name: Package
         run: |
           mkdir out
-          # The desktop app (server inside): download, open, use.
-          cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-gpui.exe out/spec-ade-windows-x64.exe
+          # The desktop app (server inside). Windows: the installed app
+          # (MSIX + its certificate) and a portable exe.
+          cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-windows-x64.msix out/
+          cp artifacts/spec-ade-gpui-desktop-windows/spec-ade.cer out/
+          cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-gpui.exe out/spec-ade-windows-x64-portable.exe
           cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-macos-arm64.dmg out/
           cp artifacts/spec-ade-gpui-desktop-linux/spec-ade-gpui out/spec-ade-linux-x64
           # The server alone, for a box without a screen (open / or /gpui/).
@@ -287,8 +320,18 @@ jobs:
           # A tag with a suffix (v0.0.45-prerelease, v1.0.0-rc.1) is a pre-release.
           flags=()
           [[ "$RELEASE_TAG" == *-* ]] && flags+=(--prerelease)
-          notes="Spec ADE builds of $SOURCE_REF. Desktop (carries its own server): Windows, run spec-ade-windows-x64.exe; macOS, open spec-ade-macos-arm64.dmg and drag Spec ADE to Applications (first open: right-click > Open, or System Settings > Privacy & Security > Open Anyway); Linux, chmod +x spec-ade-linux-x64 and run it. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)."
-          # Run again for a tag: replace that release's files and notes, and
+          notes="Spec ADE builds of $SOURCE_REF. The desktop app carries its own server.
+
+          **Windows (installed app):** once per machine, trust the signing certificate in an administrator PowerShell:
+          \`Import-Certificate -FilePath spec-ade.cer -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople\`
+          then open spec-ade-windows-x64.msix and click Install. Later versions install over it.
+          No install: run spec-ade-windows-x64-portable.exe.
+
+          **macOS:** open spec-ade-macos-arm64.dmg and drag Spec ADE to Applications. First open: right-click > Open, or System Settings > Privacy & Security > Open Anyway.
+
+          **Linux:** chmod +x spec-ade-linux-x64 and run it.
+
+          **Server only** (no screen, or for phones and other machines): run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)."          # Run again for a tag: replace that release's files and notes, and
           # drop the files this build no longer makes.
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
