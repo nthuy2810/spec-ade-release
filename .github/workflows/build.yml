@@ -145,7 +145,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A tag with a suffix (v0.0.45-prerelease, v1.0.0-rc.1) is a pre-release.
+          flags=()
+          [[ "$RELEASE_TAG" == *-* ]] && flags+=(--prerelease)
           gh release create "$RELEASE_TAG" out/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "GPUI builds of $SOURCE_REF."
+            --notes "GPUI builds of $SOURCE_REF." \
+            "${flags[@]}"
