@@ -120,9 +120,88 @@ jobs:
           path: dist/gpui-desktop/
           retention-days: 14
 
+  # The Spec ADE server (one binary): the API with the Vue UI at / and the
+  # GPUI web build above at /gpui/ embedded. The desktop app connects to it.
+  server:
+    name: Server (${{ matrix.platform }})
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+            bin: spec-ade.exe
+          - platform: macos
+            runner: macos-latest
+            bin: spec-ade
+          - platform: linux
+            runner: ubuntu-22.04
+            bin: spec-ade
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SPEC_ADE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: GPUI web build
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: spec-ade-gpui-web
+          path: dist/gpui
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@631a55b12751854ce901bb631d5902ceb48146f7 # stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # v2
+        with:
+          workspaces: spec-ade-api
+          key: server-${{ matrix.platform }}
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      # quasar.config.ts copies dist/gpui/ into dist/spa/gpui/.
+      - name: Build frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build:pwa
+          test -f dist/spa/gpui/index.html
+
+      - name: Linux packages
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev pkg-config
+
+      - name: Build
+        run: cargo build --release --locked
+        working-directory: spec-ade-api
+
+      - name: Package
+        run: |
+          mkdir out
+          cp "spec-ade-api/target/release/${{ matrix.bin }}" out/
+          [[ "${{ matrix.bin }}" == *.exe ]] || chmod +x "out/${{ matrix.bin }}"
+
+      - name: Upload
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: spec-ade-server-${{ matrix.platform }}
+          path: out/
+          retention-days: 14
+
   release:
     name: Release
-    needs: [web, desktop]
+    needs: [web, desktop, server]
     if: ${{ inputs.tag != '' || github.event.client_payload.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
@@ -151,5 +230,5 @@ jobs:
           gh release create "$RELEASE_TAG" out/*.zip \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "GPUI builds of $SOURCE_REF." \
+            --notes "Spec ADE builds of $SOURCE_REF. Run the server (spec-ade-server-*), open http://localhost:3100 (or /gpui/), or point the desktop app (spec-ade-gpui-desktop-*) at it." \
             "${flags[@]}"
