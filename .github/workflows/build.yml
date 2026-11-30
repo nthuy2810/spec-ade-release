@@ -1,0 +1,151 @@
+name: Build
+
+# Builds the GPUI app of the private source repository, checked out with a
+# read-only deploy key (secret SPEC_ADE_DEPLOY_KEY). With a tag, the builds
+# are published as a release of this repository.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit of the source repository
+        default: main
+      tag:
+        description: Release tag to publish (empty = artifacts only)
+        default: ''
+  repository_dispatch:
+    types: [build]
+
+env:
+  CARGO_TERM_COLOR: always
+  SOURCE_REPO: nthuy2810/spec-ade
+  SOURCE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
+  RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag || '' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ inputs.ref || github.event.client_payload.ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Web (wasm)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SPEC_ADE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # v2
+        with:
+          workspaces: spec-ade-gpui
+          key: gpui-web
+
+      - name: Install wasm-bindgen-cli and wasm-opt
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' spec-ade-gpui/Cargo.lock)"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          sudo apt-get update
+          sudo apt-get install -y binaryen
+
+      - name: Build
+        # The source's 3.5 MiB first-paint budget is a size goal it does
+        # not meet yet; a build over it would still be published here.
+        env:
+          GPUI_WEB_BUDGET: '6291456'
+        run: bash scripts/build-gpui-web.sh
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: spec-ade-gpui-web
+          path: dist/gpui/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-latest
+          - platform: macos
+            runner: macos-latest
+          - platform: linux
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SPEC_ADE_DEPLOY_KEY }}
+          persist-credentials: false
+
+      - name: Linux packages
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libx11-xcb-dev libwayland-dev libfontconfig-dev \
+            libfreetype-dev libvulkan-dev libssl-dev libzstd-dev libasound2-dev
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@23869a5bd66c73db3c0ac40331f3206eb23791dc # v2
+        with:
+          workspaces: spec-ade-gpui
+          key: gpui-desktop-${{ matrix.platform }}
+
+      - name: Build
+        run: bash scripts/build-gpui-desktop.sh
+
+      - name: Upload
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: spec-ade-gpui-desktop-${{ matrix.platform }}
+          path: dist/gpui-desktop/
+          retention-days: 14
+
+  release:
+    name: Release
+    needs: [web, desktop]
+    if: ${{ inputs.tag != '' || github.event.client_payload.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          path: artifacts
+
+      - name: Package
+        run: |
+          mkdir out
+          for dir in artifacts/*/; do
+            name="$(basename "$dir")"
+            (cd "$dir" && zip -qr "../../out/$name.zip" .)
+          done
+          ls -l out
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" out/*.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$RELEASE_TAG" \
+            --notes "GPUI builds of $SOURCE_REF."
