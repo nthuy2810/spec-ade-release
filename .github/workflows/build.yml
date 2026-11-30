@@ -127,6 +127,45 @@ jobs:
           SPEC_ADE_SERVER_BIN: ${{ github.workspace }}/server-bin/${{ matrix.bin }}
         run: bash scripts/build-gpui-desktop.sh
 
+      # A bare executable opens in TextEdit on macOS: ship Spec ADE.app in a
+      # disk image (drag to Applications). Ad-hoc signed, so Apple silicon
+      # runs it; not notarized, so the first open asks once.
+      - name: Bundle (macOS)
+        if: matrix.platform == 'macos'
+        run: |
+          # CFBundleVersion takes digits and dots only: v0.0.45-prerelease → 0.0.45.
+          version="${RELEASE_TAG#v}"
+          version="${version%%-*}"
+          version="${version:-0.0.0}"
+          stage="$RUNNER_TEMP/dmg"
+          app="$stage/Spec ADE.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp dist/gpui-desktop/spec-ade-gpui "$app/Contents/MacOS/spec-ade-gpui"
+          chmod +x "$app/Contents/MacOS/spec-ade-gpui"
+          cp src-tauri/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Spec ADE</string>
+            <key>CFBundleDisplayName</key><string>Spec ADE</string>
+            <key>CFBundleIdentifier</key><string>com.spec-ade.gpui</string>
+            <key>CFBundleExecutable</key><string>spec-ade-gpui</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${version}</string>
+            <key>CFBundleVersion</key><string>${version}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "Spec ADE" -srcfolder "$stage" -ov -format UDZO             dist/gpui-desktop/spec-ade-macos-arm64.dmg
+
       - name: Upload
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         with:
@@ -230,7 +269,7 @@ jobs:
           mkdir out
           # The desktop app (server inside): download, open, use.
           cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-gpui.exe out/spec-ade-windows-x64.exe
-          cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-gpui out/spec-ade-macos-arm64
+          cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-macos-arm64.dmg out/
           cp artifacts/spec-ade-gpui-desktop-linux/spec-ade-gpui out/spec-ade-linux-x64
           # The server alone, for a box without a screen (open / or /gpui/).
           cp artifacts/spec-ade-server-windows/spec-ade.exe out/spec-ade-server-windows-x64.exe
@@ -251,5 +290,5 @@ jobs:
           gh release create "$RELEASE_TAG" out/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "$RELEASE_TAG" \
-            --notes "Spec ADE builds of $SOURCE_REF. Desktop: download spec-ade-<os> and open it (macOS/Linux: chmod +x first). It carries its own server. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
+            --notes "Spec ADE builds of $SOURCE_REF. Desktop (carries its own server): Windows, run spec-ade-windows-x64.exe; macOS, open spec-ade-macos-arm64.dmg and drag Spec ADE to Applications (first open: right-click > Open, or System Settings > Privacy & Security > Open Anyway); Linux, chmod +x spec-ade-linux-x64 and run it. Server only: run spec-ade-server-<os>, then open http://localhost:3100 (or /gpui/)." \
             "${flags[@]}"
