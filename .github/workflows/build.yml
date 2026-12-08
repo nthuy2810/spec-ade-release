@@ -194,7 +194,12 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           codesign --force --deep --sign - "$app"
           ln -s /Applications "$stage/Applications"
-          hdiutil create -volname "Spec ADE" -srcfolder "$stage" -ov -format UDZO             dist/gpui-desktop/spec-ade-macos-arm64.dmg
+          # hdiutil's own size guess for -srcfolder can come out smaller than
+          # the app and fail with "No space left on device"; size the volume
+          # from what it holds, with room to spare.
+          size_mb=$(( $(du -sm "$stage" | cut -f1) * 2 + 64 ))
+          hdiutil create -volname "Spec ADE" -srcfolder "$stage" -size "${size_mb}m" -ov -format UDZO \
+            dist/gpui-desktop/spec-ade-macos-arm64.dmg
 
       - name: Upload
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
