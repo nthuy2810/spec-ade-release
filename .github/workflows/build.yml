@@ -13,6 +13,10 @@ on:
       tag:
         description: Release tag to publish (empty = artifacts only)
         default: ''
+      skip_macos:
+        description: Build without macOS (a release keeps its macOS files)
+        type: boolean
+        default: false
   repository_dispatch:
     types: [build]
 
@@ -21,6 +25,7 @@ env:
   SOURCE_REPO: nthuy2810/spec-ade
   SOURCE_REF: ${{ inputs.ref || github.event.client_payload.ref || 'main' }}
   RELEASE_TAG: ${{ inputs.tag || github.event.client_payload.tag || '' }}
+  SKIP_MACOS: ${{ inputs.skip_macos && 'true' || 'false' }}
 
 permissions:
   contents: read
@@ -89,6 +94,9 @@ jobs:
           - platform: linux
             runner: ubuntu-22.04
             bin: spec-ade
+        # With skip_macos (GitHub short of macOS machines) the macOS entry goes.
+        exclude:
+          - platform: ${{ inputs.skip_macos && 'macos' || 'none' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -226,6 +234,9 @@ jobs:
           - platform: linux
             runner: ubuntu-22.04
             bin: spec-ade
+        # With skip_macos (GitHub short of macOS machines) the macOS entry goes.
+        exclude:
+          - platform: ${{ inputs.skip_macos && 'macos' || 'none' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -307,11 +318,11 @@ jobs:
           cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-windows-x64.msix out/
           cp artifacts/spec-ade-gpui-desktop-windows/spec-ade.cer out/
           cp artifacts/spec-ade-gpui-desktop-windows/spec-ade-gpui.exe out/spec-ade-windows-x64-portable.exe
-          cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-macos-arm64.dmg out/
+          [[ "$SKIP_MACOS" == true ]] || cp artifacts/spec-ade-gpui-desktop-macos/spec-ade-macos-arm64.dmg out/
           cp artifacts/spec-ade-gpui-desktop-linux/spec-ade-gpui out/spec-ade-linux-x64
           # The server alone, for a box without a screen (open / or /gpui/).
           cp artifacts/spec-ade-server-windows/spec-ade.exe out/spec-ade-server-windows-x64.exe
-          cp artifacts/spec-ade-server-macos/spec-ade out/spec-ade-server-macos-arm64
+          [[ "$SKIP_MACOS" == true ]] || cp artifacts/spec-ade-server-macos/spec-ade out/spec-ade-server-macos-arm64
           cp artifacts/spec-ade-server-linux/spec-ade out/spec-ade-server-linux-x64
           # Artifacts drop the executable bit; release assets keep it no
           # better, so the notes tell macOS/Linux users to chmod +x.
@@ -342,6 +353,8 @@ jobs:
             gh release upload "$RELEASE_TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes "$notes"
             for asset in $(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); do
+              # A build without macOS keeps the release's earlier macOS files.
+              [[ "$SKIP_MACOS" == true && "$asset" == *macos* ]] && continue
               [[ -f "out/$asset" ]] || gh release delete-asset "$RELEASE_TAG" "$asset" --repo "$GITHUB_REPOSITORY" --yes
             done
             exit 0
