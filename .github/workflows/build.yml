@@ -82,21 +82,11 @@ jobs:
     needs: server
     strategy:
       fail-fast: false
+      # windows, macos, linux; with skip_macos (GitHub short of macOS
+      # machines) macOS is left out. Linux uses the oldest supported runner,
+      # so the app runs on older glibc.
       matrix:
-        include:
-          - platform: windows
-            runner: windows-latest
-            bin: spec-ade.exe
-          - platform: macos
-            runner: macos-latest
-            bin: spec-ade
-          # The oldest supported runner: the app then runs on older glibc.
-          - platform: linux
-            runner: ubuntu-22.04
-            bin: spec-ade
-        # With skip_macos (GitHub short of macOS machines) the macOS entry goes.
-        exclude:
-          - platform: ${{ inputs.skip_macos && 'macos' || 'none' }}
+        include: ${{ fromJSON(inputs.skip_macos && '[{"platform":"windows","runner":"windows-latest","bin":"spec-ade.exe"},{"platform":"linux","runner":"ubuntu-22.04","bin":"spec-ade"}]' || '[{"platform":"windows","runner":"windows-latest","bin":"spec-ade.exe"},{"platform":"macos","runner":"macos-latest","bin":"spec-ade"},{"platform":"linux","runner":"ubuntu-22.04","bin":"spec-ade"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
@@ -223,20 +213,11 @@ jobs:
     needs: web
     strategy:
       fail-fast: false
+      # windows, macos, linux; with skip_macos (GitHub short of macOS
+      # machines) macOS is left out. Linux uses the oldest supported runner,
+      # so the app runs on older glibc.
       matrix:
-        include:
-          - platform: windows
-            runner: windows-latest
-            bin: spec-ade.exe
-          - platform: macos
-            runner: macos-latest
-            bin: spec-ade
-          - platform: linux
-            runner: ubuntu-22.04
-            bin: spec-ade
-        # With skip_macos (GitHub short of macOS machines) the macOS entry goes.
-        exclude:
-          - platform: ${{ inputs.skip_macos && 'macos' || 'none' }}
+        include: ${{ fromJSON(inputs.skip_macos && '[{"platform":"windows","runner":"windows-latest","bin":"spec-ade.exe"},{"platform":"linux","runner":"ubuntu-22.04","bin":"spec-ade"}]' || '[{"platform":"windows","runner":"windows-latest","bin":"spec-ade.exe"},{"platform":"macos","runner":"macos-latest","bin":"spec-ade"},{"platform":"linux","runner":"ubuntu-22.04","bin":"spec-ade"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults:
